@@ -1,0 +1,6 @@
+id,type,file,question,expected_page,expected_answer,history_question
+s1,text,sample.pdf,What was the total revenue in 2025?,1,$4.2 million,
+s2,followup,sample.pdf,And how many employees did it have?,1,48 employees,What was Northwind Labs' total revenue in 2025?
+s3,chart,sample.pdf,Which quarter had the highest sales in the bar chart?,2,Q4 (1.6),
+s4,scanned,sample.pdf,What is the warranty period stated in the scanned notice?,3,24 months,
+s5,none,,What is the capital of Australia?,,(should refuse),

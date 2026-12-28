@@ -1,0 +1,9 @@
+*.log
+.env
+.next/
+.venv/
+__pycache__/
+backend/.env.docker
+data/
+eval/results_*.csv
+node_modules/

@@ -1,0 +1,33 @@
+# Runs the 40-question evaluation against a deployed API. Start it by hand from the Actions tab.
+name: Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      arms:
+        description: "Arms to run"
+        default: "no_retry retry"
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      API_URL: ${{ secrets.RAG_API_URL }}
+      INTERNAL_API_KEY: ${{ secrets.RAG_INTERNAL_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests python-dotenv langchain langchain-anthropic
+      - run: python eval/run_eval.py --upload --judge --arms ${{ inputs.arms }} | tee eval-output.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            backend/eval/results_*.csv
+            backend/eval-output.txt

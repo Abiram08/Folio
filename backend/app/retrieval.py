@@ -37,6 +37,19 @@ def forget_doc(doc_id: str) -> None:
     _doc_pages.cache_clear()
 
 
+def confident_keyword_hits(ranked: list[dict], ratio: float | None = None) -> list[dict]:
+    """BM25 hits worth fusing, or none.
+
+    A question that shares a rare term with one page (a code, a name) gives BM25 a clear winner.
+    A paraphrase shares only common words, so many pages score alike; fusing that list with plain
+    RRF lifts pages found by both retrievers above the page vector search ranked first.
+    """
+    ratio = config.KEYWORD_CONFIDENCE if ratio is None else ratio
+    if len(ranked) < 2 or ranked[0]["score"] >= ratio * ranked[1]["score"]:
+        return ranked
+    return []
+
+
 def _live_doc_ids(user_id: str) -> set[str]:
     """Documents this user may search right now: their own and the public samples, ready only.
 
@@ -69,7 +82,8 @@ def retrieve(query: str, user_id: str, doc_ids: list[str] | None = None, *, hybr
     n = config.CANDIDATES if (hybrid or rerank) else config.TOP_K
     candidates = store.vector_search(query, n, user_id, scope)
     if hybrid:
-        candidates = rrf(candidates, store.keyword_search(query, n, user_id, scope, tuple(sorted(live))))
+        keyword = store.keyword_search(query, n, user_id, scope, tuple(sorted(live)))
+        candidates = rrf(candidates, confident_keyword_hits(keyword))
     if rerank and candidates:
         try:
             scores = _reranker().predict([(query, c["text"]) for c in candidates])

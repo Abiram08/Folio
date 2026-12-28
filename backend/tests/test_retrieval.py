@@ -65,3 +65,13 @@ def test_keyword_tokens_drop_filler_words():
     from app.store import _tokens
 
     assert _tokens("What time does the Berlin canteen open?") == ["time", "berlin", "canteen", "open"]
+
+
+def test_keyword_hits_fused_only_when_confident():
+    from app.retrieval import confident_keyword_hits
+
+    clear = [{"id": "a", "score": 9.0}, {"id": "b", "score": 2.0}]
+    flat = [{"id": "a", "score": 2.1}, {"id": "b", "score": 2.0}]
+    assert confident_keyword_hits(clear, 1.25) == clear
+    assert confident_keyword_hits(flat, 1.25) == []
+    assert confident_keyword_hits(flat[:1], 1.25) == flat[:1]

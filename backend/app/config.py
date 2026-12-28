@@ -66,6 +66,9 @@ TESSERACT_CMD = os.getenv("TESSERACT_CMD", "")
 TOP_K = 5
 CANDIDATES = 20
 USE_HYBRID = _bool("USE_HYBRID", True)
+# Keyword results join the fusion only when BM25's best hit beats its runner-up by this factor.
+# Tuned on one generated handbook, confirmed on another (eval/retrieval_benchmark.py).
+KEYWORD_CONFIDENCE = float(os.getenv("KEYWORD_CONFIDENCE", "1.25"))
 USE_RERANK = _bool("USE_RERANK", True)
 USE_PARENT_PAGES = _bool("USE_PARENT_PAGES", True)
 MAX_PARENT_PAGES = 3

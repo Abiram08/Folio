@@ -71,31 +71,37 @@ right page was retrieved, with each pipeline stage switched on or off.
 
 | Configuration | Hit@1 | Hit@5 | MRR | p50 latency |
 |---|---|---|---|---|
-| Vector only (bge-small) | 86.7% | 98.9% | 0.919 | 79 ms |
-| Vector + cross-encoder rerank | **92.2%** | **100%** | **0.959** | 463 ms |
-| Hybrid (BM25 + vector, RRF), no rerank | 66.7% | 78.9% | 0.721 | 82 ms |
-| **Hybrid + rerank (the shipped pipeline)** | **92.2%** | **100%** | **0.959** | 482 ms |
+| Vector only (bge-small) | 86.7% | 98.9% | 0.919 | 66 ms |
+| Hybrid, plain RRF (first version) | 66.7% | 78.9% | 0.721 | 82 ms |
+| Hybrid, confidence-gated RRF, no rerank | 87.8% | 100% | 0.933 | 68 ms |
+| Vector + cross-encoder rerank | 92.2% | 100% | 0.959 | 426 ms |
+| **Hybrid (gated) + rerank: the shipped pipeline** | **92.2%** | **100%** | **0.959** | 435 ms |
 
 By question type (Hit@1):
 
 | Configuration | Literal | Paraphrased | Exact code |
 |---|---|---|---|
 | Vector only | 100% | 80.0% | 60% |
-| Hybrid, no rerank | 100% | **30.0%** | 80% |
-| Hybrid + rerank | 100% | 82.5% | **100%** |
+| Hybrid, plain RRF (first version) | 100% | **30.0%** | 80% |
+| Hybrid, confidence-gated RRF | 100% | 80.0% | 70% |
+| Hybrid (gated) + rerank | 100% | 82.5% | **100%** |
 
-What it showed:
-- **The cross-encoder reranker is the stage that matters.** It lifts Hit@1 from 86.7% to 92.2%, and
-  questions about an exact code from 60% to 100%; embeddings are poor at matching numbers.
-- **Reciprocal rank fusion on its own hurts paraphrased questions** (80% to 30% Hit@1). A paraphrase
-  shares no words with its page, so BM25 returns other pages through common words such as "office",
-  and RRF ranks any page found by both retrievers above the page vector search put first. The
-  reranker reads every candidate from both lists and recovers it, which is why the shipped pipeline
-  always reranks after fusion.
-- On this set BM25 adds nothing once the reranker runs. It stays because it costs about 20 ms and
-  it gives the reranker candidates that share rare terms (codes, names) with the question.
+What it showed, and what changed because of it:
+- **The cross-encoder reranker is the stage that matters most.** It lifts Hit@1 from 86.7% to
+  92.2%, and questions about an exact code from 60% to 100%; embeddings are poor at matching numbers.
+- **Plain reciprocal rank fusion hurt paraphrased questions (80% to 30% Hit@1).** A paraphrase shares
+  no words with its page, so BM25 returns pages that match only common words, and RRF ranks any
+  page found by both retrievers above the page vector search put first. That mattered because the
+  reranker's fallback (when it fails, for example out of memory) was this fused order: the backup
+  path was the worst configuration.
+- **Fix: fuse BM25 only when it is confident**, meaning its best hit scores at least 1.25x its
+  runner-up. A rare shared term (a code, a name) gives a clear winner; a paraphrase gives a flat
+  list, which is dropped. The threshold was chosen on one generated handbook and confirmed on a
+  second one with different facts (Hit@1 85.6% vector only, 68.9% plain RRF, 88.9% gated), and any
+  value from 1.1 to 1.5 gave the same result. Hybrid without rerank went from 66.7% to 87.8% Hit@1
+  and from 78.9% to 100% Hit@5.
 
-Measured on a Windows laptop (CPU only, 7 GB RAM). The API peaks at about 650 MB of RAM with both
+Measured on a Windows laptop (CPU only, 7 GB RAM). The API peaks at 650 to 830 MB of RAM with both
 models loaded. Rerun with `python eval/retrieval_benchmark.py --key <INTERNAL_API_KEY>` against a
 running API; `CHAT_MODEL=fake` is enough, since it measures retrieval only.
 

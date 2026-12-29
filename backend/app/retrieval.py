@@ -3,17 +3,14 @@ always scoped to one user's documents plus the public samples."""
 import logging
 from functools import lru_cache
 
-from app import config, db, ingest
+from app import config, db, ingest, models
 from app.store import get_store
 
 log = logging.getLogger(__name__)
 
 
-@lru_cache(maxsize=1)
-def _reranker():
-    from sentence_transformers import CrossEncoder
-
-    return CrossEncoder(config.RERANK_MODEL)
+def rerank_scores(query: str, texts: list[str]) -> list[float]:
+    return models.rerank(query, texts)
 
 
 def rrf(*ranked_lists: list[dict], k: int = 60) -> list[dict]:
@@ -86,7 +83,7 @@ def retrieve(query: str, user_id: str, doc_ids: list[str] | None = None, *, hybr
         candidates = rrf(candidates, confident_keyword_hits(keyword))
     if rerank and candidates:
         try:
-            scores = _reranker().predict([(query, c["text"]) for c in candidates])
+            scores = rerank_scores(query, [c["text"] for c in candidates])
         except Exception:
             # The reranker only reorders; keep the hybrid order rather than fail the answer.
             log.exception("rerank failed; using hybrid order")

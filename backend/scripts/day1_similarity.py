@@ -3,8 +3,11 @@
     python scripts/day1_similarity.py "how do plants make food?"
 """
 import sys
+from pathlib import Path
 
-from sentence_transformers import SentenceTransformer
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app.models import embed  # noqa: E402
+from app.store import BGE_QUERY_PREFIX  # noqa: E402
 
 SENTENCES = [
     "Photosynthesis turns sunlight, water and carbon dioxide into sugar.",
@@ -19,10 +22,9 @@ SENTENCES = [
     "Bread rises because yeast produces carbon dioxide.",
 ]
 
-model = SentenceTransformer("BAAI/bge-small-en-v1.5")
-docs = model.encode(SENTENCES, normalize_embeddings=True)
+docs = embed(SENTENCES)
 query = sys.argv[1] if len(sys.argv) > 1 else "how do plants make food?"
-q = model.encode("Represent this sentence for searching relevant passages: " + query, normalize_embeddings=True)
+q = embed([BGE_QUERY_PREFIX + query])[0]
 
 scores = docs @ q  # cosine similarity, since vectors are normalized
 print(f"Query: {query}\n")

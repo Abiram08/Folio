@@ -2,6 +2,7 @@
 docs/<doc_id>/, so pipeline steps pass only small JSON results and any instance can run any step."""
 import hashlib
 import io
+import threading
 import uuid
 
 import numpy as np
@@ -142,9 +143,21 @@ def store(doc_id: str) -> dict:
     return {"stored": len(chunks), "new": added}
 
 
+# In-process runs share one machine: page rendering, OCR and embedding all peak in memory, so on a
+# small host two PDFs indexed at once can run it out of memory. Extra uploads wait their turn.
+_pipeline_slots = threading.BoundedSemaphore(max(1, config.INGEST_CONCURRENCY))
+
+
 def run_pipeline(doc_id: str) -> None:
     """The whole pipeline in one process, used when Inngest is not reachable."""
+    with _pipeline_slots:
+        _run_pipeline(doc_id)
+
+
+def _run_pipeline(doc_id: str) -> None:
     doc = db.get_document(doc_id)
+    if doc is None:  # deleted while it waited for a slot
+        return
     try:
         db.update_document(doc_id, stage="parsing")
         info = parse(doc_id)

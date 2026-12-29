@@ -7,7 +7,7 @@ the documents don't contain the answer the bot says "I don't know" instead of gu
 pages are read with OCR and charts are described by a vision model, so both are searchable.
 
 **Stack:** Next.js (Vercel AI SDK + AI Elements),
-FastAPI, LangGraph, Inngest, Qdrant, Postgres, Cloudflare R2, Claude Haiku 5.5
+FastAPI, LangGraph, ONNX Runtime, Inngest, Qdrant, Postgres, Cloudflare R2, Claude Haiku 5.5
 
 ## How it works
 
@@ -72,11 +72,11 @@ right page was retrieved, with each pipeline stage switched on or off.
 
 | Configuration | Hit@1 | Hit@5 | MRR | p50 latency |
 |---|---|---|---|---|
-| Vector only (bge-small) | 86.7% | 98.9% | 0.919 | 66 ms |
+| Vector only (bge-small) | 86.7% | 98.9% | 0.919 | 104 ms |
 | Hybrid, plain RRF (first version) | 66.7% | 78.9% | 0.721 | 82 ms |
-| Hybrid, confidence-gated RRF, no rerank | 87.8% | 100% | 0.933 | 68 ms |
-| Vector + cross-encoder rerank | 92.2% | 100% | 0.959 | 426 ms |
-| **Hybrid (gated) + rerank: the shipped pipeline** | **92.2%** | **100%** | **0.959** | 435 ms |
+| Hybrid, confidence-gated RRF, no rerank | 88.9% | 100% | 0.937 | 94 ms |
+| Vector + cross-encoder rerank | 92.2% | 100% | 0.959 | 805 ms |
+| **Hybrid (gated) + rerank: the shipped pipeline** | **92.2%** | **100%** | **0.959** | 718 ms |
 
 By question type (Hit@1):
 
@@ -84,7 +84,7 @@ By question type (Hit@1):
 |---|---|---|---|
 | Vector only | 100% | 80.0% | 60% |
 | Hybrid, plain RRF (first version) | 100% | **30.0%** | 80% |
-| Hybrid, confidence-gated RRF | 100% | 80.0% | 70% |
+| Hybrid, confidence-gated RRF | 100% | 80.0% | 80% |
 | Hybrid (gated) + rerank | 100% | 82.5% | **100%** |
 
 What it showed, and what changed because of it:
@@ -99,11 +99,29 @@ What it showed, and what changed because of it:
   runner-up. A rare shared term (a code, a name) gives a clear winner; a paraphrase gives a flat
   list, which is dropped. The threshold was chosen on one generated handbook and confirmed on a
   second one with different facts (Hit@1 85.6% vector only, 68.9% plain RRF, 88.9% gated), and any
-  value from 1.1 to 1.5 gave the same result. Hybrid without rerank went from 66.7% to 87.8% Hit@1
+  value from 1.1 to 1.5 gave the same result. Hybrid without rerank went from 66.7% to 88.9% Hit@1
   and from 78.9% to 100% Hit@5.
 
-Measured on a Windows laptop (CPU only, 7 GB RAM). The API peaks at 650 to 830 MB of RAM with both
-models loaded. Rerun with `python eval/retrieval_benchmark.py --key <INTERNAL_API_KEY>` against a
+Measured on a Windows laptop (CPU only, 7 GB RAM). The plain-RRF row was measured before the
+models moved to ONNX Runtime; the rest are the current code.
+
+### Memory: from 830 MB to under 512 MB (measured)
+
+The first version ran both models on PyTorch (sentence-transformers) and peaked at 650 to 830 MB,
+too much for free hosting. `app/models.py` now runs the same models on ONNX Runtime:
+- embeddings match the PyTorch ones (cosine 0.999999), and reranker scores match to 3e-6;
+- ONNX Runtime's full graph optimization pre-packs a second copy of the weights (+100 MB at load),
+  so it uses the basic level, with no memory arena and small batches;
+- the reranker uses int8 weights (23 MB instead of 86 MB), with the same Hit@1 and MRR above;
+- PDFs are indexed one at a time when ingestion runs inside the API (`INGEST_CONCURRENCY=1`):
+  two at once ran a 512 MB container out of memory.
+
+Tested in Docker with a hard 512 MB limit and 1 CPU: seed the sample PDF, index a 10-page and the
+40-page benchmark PDF, run all 360 benchmark searches plus requests through the Anthropic SDK. It
+peaked at 474 MB with no out-of-memory kill. The cost is speed: reranking takes about 720 ms
+instead of 435 ms. The image no longer installs PyTorch.
+
+Rerun with `python eval/retrieval_benchmark.py --key <INTERNAL_API_KEY>` against a
 running API; `CHAT_MODEL=fake` is enough, since it measures retrieval only.
 
 ### Answer quality (needs an API key)
@@ -154,7 +172,7 @@ Or run the backend services with `docker compose up --build` (Postgres, Qdrant, 
 
 Tests: `cd backend && pytest` (offline). Frontend checks: `pnpm check && pnpm typecheck`.
 
-Deploying: see [DEPLOY.md](DEPLOY.md). The free route is Vercel + Neon + a Hugging Face Space with no API key; the full setup adds Cloud Run, Qdrant Cloud, R2 and Inngest Cloud.
+Deploying: see [DEPLOY.md](DEPLOY.md). The free route is Vercel + Neon + Render (`render.yaml`) with no API key; the full setup adds Cloud Run, Qdrant Cloud, R2 and Inngest Cloud.
 
 ## Project layout
 
@@ -173,9 +191,10 @@ backend/
     db.py          Postgres/SQLite: documents, query log, stats
     storage.py     local disk or S3/R2
     llm.py         model factory (server key or the visitor's own), token and cost tracking
+    models.py      embedding and reranking models on ONNX Runtime
   eval/            questions.csv, run_eval.py (Hit@5, MRR, faithfulness, p95, cost)
   tests/           API, isolation, citation and streaming tests
-  scripts/       seed_samples.py, deploy_hf_space.py (free deploy to Hugging Face Spaces)
+  scripts/       seed_samples.py (public sample PDFs)
   Dockerfile
 frontend/          Vercel chatbot template (Next.js, AI SDK, AI Elements, Auth.js, Drizzle)
   app/(chat)/api/chat/route.ts        streams the API's events as AI SDK UI messages
@@ -183,7 +202,7 @@ frontend/          Vercel chatbot template (Next.js, AI SDK, AI Elements, Auth.j
   components/chat/rag-citations.tsx   cited pages with hover preview and page viewer
   components/chat/rag-documents.tsx   document chips with processing status
   components/chat/api-key-dialog.tsx  your own API key and what it has spent
-docker-compose.yml · DEPLOY.md · .github/workflows/
+docker-compose.yml · render.yaml · DEPLOY.md · .github/workflows/
 ```
 
 ## Design choices

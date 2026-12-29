@@ -26,13 +26,12 @@ def test_rerank_failure_keeps_hybrid_order(monkeypatch):
         def keyword_search(self, *a):
             return []
 
-    class BrokenReranker:
-        def predict(self, pairs):
-            raise RuntimeError("not enough memory")
+    def broken_rerank(query, texts):
+        raise RuntimeError("not enough memory")
 
     monkeypatch.setattr(retrieval, "_live_doc_ids", lambda user_id: {"d"})
     monkeypatch.setattr(retrieval, "get_store", lambda: FakeStore())
-    monkeypatch.setattr(retrieval, "_reranker", lambda: BrokenReranker())
+    monkeypatch.setattr(retrieval, "rerank_scores", broken_rerank)
     res = retrieval.retrieve("q", "alice", hybrid=False, rerank=True, parent_pages=False)
     assert [h["page"] for h in res["hits"]] == [1, 2]
 

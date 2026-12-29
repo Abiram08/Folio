@@ -42,7 +42,9 @@ for _d in (DATA_DIR, CACHE_DIR):
 # Models
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 EMBED_DIM = 384
-RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # both run as ONNX exports: see app/models.py
+MODEL_CACHE_DIR = os.getenv("MODEL_CACHE_DIR") or None  # where the ONNX models are downloaded
+ONNX_THREADS = int(os.getenv("ONNX_THREADS", "0")) or None  # 0: let ONNX Runtime decide
 CHAT_MODEL = os.getenv("CHAT_MODEL", "anthropic:claude-haiku-5-5")
 VISION_MODEL = os.getenv("VISION_MODEL", CHAT_MODEL)
 # Model used when a visitor brings their own Anthropic key (it bills their account, not ours).
@@ -99,6 +101,9 @@ RATE_PAGES_PER_MIN_USER = int(os.getenv("RATE_PAGES_PER_MIN_USER", "120"))
 # Upload eval/sample.pdf as a public document at startup if none exists (hosts with no persistent disk)
 SEED_SAMPLE = _bool("SEED_SAMPLE", False)
 MAX_OCR_PAGES = int(os.getenv("MAX_OCR_PAGES", "20"))
+
+# PDFs indexed at the same time when ingestion runs inside the API (no Inngest)
+INGEST_CONCURRENCY = int(os.getenv("INGEST_CONCURRENCY", "1"))
 
 # Inngest
 USE_INNGEST = _bool("USE_INNGEST", True)

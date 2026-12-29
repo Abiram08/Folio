@@ -12,23 +12,17 @@ import numpy as np
 from qdrant_client import QdrantClient, models
 
 from app import config
+from app.models import embed as _embed
 
 BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 
-@lru_cache(maxsize=1)
-def _embedder():
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer(config.EMBED_MODEL)
-
-
 def embed_documents(texts: list[str]) -> np.ndarray:
-    return _embedder().encode(texts, normalize_embeddings=True, batch_size=32, show_progress_bar=False)
+    return _embed(texts)
 
 
 def embed_query(text: str) -> np.ndarray:
-    return _embedder().encode(BGE_QUERY_PREFIX + text, normalize_embeddings=True)
+    return _embed([BGE_QUERY_PREFIX + text])[0]
 
 
 # Words that appear on nearly every page, so they only add noise to BM25 scores.

@@ -1,37 +1,35 @@
 # Deploying the live demo
 
-## Free route: Vercel + Neon + Hugging Face, no API key
+## Free route: Vercel + Neon + Render, no API key
 
 Costs nothing and needs no credit card. The API runs with no Anthropic key: visitors get
 search-only answers, or add their own key in the sidebar for written answers (their account pays).
 
 ```
 Vercel: Next.js ── Neon Postgres (users, chats)
-   │  x-internal-key + user id (+ visitor's key, if set)
+   │  x-internal-key + user id (+ the visitor's own key, if set)
    ▼
-Hugging Face Space (Docker, 16 GB RAM): FastAPI, SQLite, local Qdrant, files under /tmp
+Render free web service (Docker, 512 MB): FastAPI, SQLite, local Qdrant, files under /tmp
 ```
 
-1. **API:** create a Hugging Face write token (Settings → Access Tokens), then:
+The API fits in 512 MB because the models run on ONNX Runtime, not PyTorch (`app/models.py`).
 
-   ```bash
-   cd backend
-   pip install huggingface_hub
-   HF_TOKEN=hf_... INTERNAL_API_KEY=$(openssl rand -hex 32) python scripts/deploy_hf_space.py folio-api
-   ```
+1. **Secrets:** `openssl rand -hex 32` for `INTERNAL_API_KEY` (= `RAG_INTERNAL_KEY` on Vercel) and
+   `openssl rand -base64 32` for `AUTH_SECRET`.
+2. **API on Render:** sign in with GitHub → **New → Blueprint** → pick this repo. It reads
+   `render.yaml`, asks for `INTERNAL_API_KEY`, and builds the Docker image (about 10 minutes the first
+   time). Then `https://folio-api-xxxx.onrender.com/health` returns `"ok": true`.
+3. **Database:** create a Neon project and copy its connection string (or add Neon from Vercel →
+   Storage in the next step, which sets `POSTGRES_URL` for you).
+4. **Frontend on Vercel:** sign in with GitHub → **Add New → Project** → import the repo,
+   **Root Directory `frontend`**. Set `AUTH_SECRET`, `POSTGRES_URL`, `RAG_API_URL` (the
+   `onrender.com` URL) and `RAG_INTERNAL_KEY`. Deploy.
 
-   It creates the Space, sets `INTERNAL_API_KEY` as a secret, and uploads the API. The first build
-   takes about 10 minutes; then `https://<user>-folio-api.hf.space/health` returns `"ok": true`.
-2. **Frontend:** Vercel → Add New → Project → import the repo, **Root Directory `frontend`**.
-   Add Neon from Storage (it sets `POSTGRES_URL`), and set `AUTH_SECRET`
-   (`openssl rand -base64 32`), `RAG_API_URL` (the `.hf.space` URL) and `RAG_INTERNAL_KEY`
-   (same value as `INTERNAL_API_KEY`). Deploy.
-
-Trade-offs: the Space keeps uploads under `/tmp`, so they're wiped when it restarts or sleeps
-(after 48 hours with no visits; the next visit wakes it in about a minute). The sample PDF is
-re-indexed at every start (`SEED_SAMPLE=1`). For persistence, add `DATABASE_URL`, `QDRANT_URL`/
-`QDRANT_API_KEY` and `S3_*` as Space secrets (rerun the script with them set) and the API keeps
-nothing locally. To answer without visitors' keys, set `ANTHROPIC_API_KEY` too.
+Trade-offs: a free Render service sleeps after 15 minutes without requests, and the first request
+after that waits about a minute while it starts. It keeps uploads under `/tmp`, so they're wiped on
+every restart; the sample PDF is re-indexed at each start (`SEED_SAMPLE=1`). For persistence, set
+`DATABASE_URL`, `QDRANT_URL`/`QDRANT_API_KEY` and `S3_*` on the service and the API keeps nothing
+locally. To answer without visitors' keys, set `ANTHROPIC_API_KEY` too.
 
 ## Full route: Cloud Run, Qdrant Cloud, R2, Inngest
 
@@ -78,8 +76,8 @@ openssl rand -base64 32   # AUTH_SECRET (frontend only)
 
 ## 2. API on Google Cloud Run
 
-The image bakes in the embedding and reranking models and installs Tesseract, so it needs
-**2 GiB of memory**.
+The image bakes in the embedding and reranking models (ONNX) and installs Tesseract. It runs in
+512 MB; give it **1 GiB** on Cloud Run for headroom with several requests at once.
 
 ```bash
 cd backend
@@ -89,7 +87,7 @@ gcloud services enable run.googleapis.com artifactregistry.googleapis.com cloudb
 
 # Build in the cloud and deploy (first deploy takes ~10 minutes)
 gcloud run deploy rag-api --source . --region us-central1 \
-  --memory 2Gi --cpu 1 --concurrency 8 --timeout 300 --cpu-boost \
+  --memory 1Gi --cpu 1 --concurrency 8 --timeout 300 --cpu-boost \
   --min-instances 0 --max-instances 2 --allow-unauthenticated \
   --set-env-vars "APP_ENV=production,CHAT_MODEL=anthropic:claude-haiku-5-5,INNGEST_DEV=0,USE_INNGEST=1,S3_REGION=auto" \
   --set-env-vars "S3_BUCKET=rag-demo,S3_ENDPOINT_URL=https://ACCOUNT_ID.r2.cloudflarestorage.com,QDRANT_URL=https://xxxx.cloud.qdrant.io:6333" \
@@ -109,7 +107,7 @@ Check it: `curl https://rag-api-xxxx.run.app/health` should return `"storage":"s
 > 15–30 s while the container starts and loads the models. Set `--min-instances 1` before a demo
 > or interview so it's instant (that instance is billed while it runs).
 
-Any Docker host with 2 GB of RAM works instead (Railway, Fly.io, Render): use the same image and env vars.
+Any Docker host with 512 MB of RAM or more works instead (Render, Railway, Fly.io): use the same image and env vars.
 
 ## 3. Inngest Cloud
 

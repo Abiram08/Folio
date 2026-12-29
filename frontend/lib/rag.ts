@@ -1,4 +1,5 @@
 import "server-only";
+import { ipAddress } from "@vercel/functions";
 import type { RagCitation } from "@/lib/types";
 
 /**
@@ -35,6 +36,8 @@ export type RagStreamEvent =
         refused: boolean;
         rewrites: number;
         seconds: number;
+        key_source: "own" | "server" | "none";
+        mode?: "search";
         usage: {
           cost_usd: number;
           input_tokens: number;
@@ -52,6 +55,28 @@ export function ragFetch(path: string, userId: string, init: RequestInit = {}) {
     cache: "no-store",
     headers,
   });
+}
+
+/** Header the browser uses to send a visitor's own Anthropic key with one request. */
+export const LLM_KEY_HEADER = "x-llm-key";
+
+/**
+ * Headers the API needs from the visitor's request: their IP, for per-IP rate limits, and their
+ * own API key if they set one. The key is passed straight through and never stored or logged.
+ */
+export function visitorHeaders(request: Request, { withKey = false } = {}) {
+  const headers: Record<string, string> = {};
+  const ip =
+    ipAddress(request) ??
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (ip) {
+    headers["x-client-ip"] = ip;
+  }
+  const key = withKey ? request.headers.get(LLM_KEY_HEADER)?.trim() : "";
+  if (key) {
+    headers[LLM_KEY_HEADER] = key;
+  }
+  return headers;
 }
 
 /** Reads the API's server-sent events one JSON object at a time. */

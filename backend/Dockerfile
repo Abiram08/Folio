@@ -1,4 +1,5 @@
-# PDF RAG API: FastAPI + LangGraph + Inngest. Stateless: data lives in Postgres, Qdrant and S3/R2.
+# Folio API: FastAPI + LangGraph. Stateless with Postgres, Qdrant and S3/R2 set; otherwise it keeps
+# everything under /tmp/rag (fine for a demo host like Hugging Face Spaces, wiped on restart).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
@@ -18,6 +19,8 @@ RUN python -c "from sentence_transformers import SentenceTransformer, CrossEncod
 SentenceTransformer('BAAI/bge-small-en-v1.5'); CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')"
 
 COPY app ./app
+# The sample PDF, seeded as a public document at startup when SEED_SAMPLE=1 (hosts with no disk).
+COPY eval/sample.pdf ./eval/sample.pdf
 RUN useradd -m appuser && mkdir -p /tmp/rag && chown -R appuser /tmp/rag /opt/hf
 USER appuser
 

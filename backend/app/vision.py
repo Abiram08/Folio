@@ -1,7 +1,6 @@
 """OCR for scanned pages, and picture finding and description for charts and diagrams."""
 import base64
 import io
-import os
 import shutil
 from pathlib import Path
 
@@ -89,10 +88,9 @@ def page_png(doc_id: str, page_number: int, scale: float = 2.0) -> bytes:
 
 
 def vision_available() -> bool:
-    provider = config.VISION_MODEL.split(":", 1)[0]
-    key = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY",
-           "google_genai": "GOOGLE_API_KEY"}.get(provider)
-    return bool(os.getenv(key)) if key else True
+    from app.llm import has_server_key
+
+    return has_server_key(config.VISION_MODEL)
 
 
 DESCRIBE_PROMPT = (

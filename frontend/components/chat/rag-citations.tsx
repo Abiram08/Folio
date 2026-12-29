@@ -139,7 +139,18 @@ export function RagCitations({ citations }: { citations: RagCitation[] }) {
 
 /** Small footer showing how the answer was produced: latency, cost and retries. */
 export function RagMetaLine({ meta }: { meta: RagMeta }) {
-  const parts = [`${meta.seconds.toFixed(1)} s`, `$${meta.costUsd.toFixed(4)}`];
+  const parts = [`${meta.seconds.toFixed(1)} s`];
+  if (meta.searchOnly) {
+    parts.push("search only, no AI cost");
+  } else {
+    if (meta.tokens) {
+      parts.push(`${meta.tokens.toLocaleString("en")} tokens`);
+    }
+    parts.push(`$${meta.costUsd.toFixed(4)}`);
+    if (meta.keySource === "own") {
+      parts.push("your key");
+    }
+  }
   if (meta.rewrites > 0) {
     parts.push("search rewritten once");
   }

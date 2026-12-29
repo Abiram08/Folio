@@ -1,5 +1,40 @@
 # Deploying the live demo
 
+## Free route: Vercel + Neon + Hugging Face, no API key
+
+Costs nothing and needs no credit card. The API runs with no Anthropic key: visitors get
+search-only answers, or add their own key in the sidebar for written answers (their account pays).
+
+```
+Vercel: Next.js ── Neon Postgres (users, chats)
+   │  x-internal-key + user id (+ visitor's key, if set)
+   ▼
+Hugging Face Space (Docker, 16 GB RAM): FastAPI, SQLite, local Qdrant, files under /tmp
+```
+
+1. **API:** create a Hugging Face write token (Settings → Access Tokens), then:
+
+   ```bash
+   cd backend
+   pip install huggingface_hub
+   HF_TOKEN=hf_... INTERNAL_API_KEY=$(openssl rand -hex 32) python scripts/deploy_hf_space.py folio-api
+   ```
+
+   It creates the Space, sets `INTERNAL_API_KEY` as a secret, and uploads the API. The first build
+   takes about 10 minutes; then `https://<user>-folio-api.hf.space/health` returns `"ok": true`.
+2. **Frontend:** Vercel → Add New → Project → import the repo, **Root Directory `frontend`**.
+   Add Neon from Storage (it sets `POSTGRES_URL`), and set `AUTH_SECRET`
+   (`openssl rand -base64 32`), `RAG_API_URL` (the `.hf.space` URL) and `RAG_INTERNAL_KEY`
+   (same value as `INTERNAL_API_KEY`). Deploy.
+
+Trade-offs: the Space keeps uploads under `/tmp`, so they're wiped when it restarts or sleeps
+(after 48 hours with no visits; the next visit wakes it in about a minute). The sample PDF is
+re-indexed at every start (`SEED_SAMPLE=1`). For persistence, add `DATABASE_URL`, `QDRANT_URL`/
+`QDRANT_API_KEY` and `S3_*` as Space secrets (rerun the script with them set) and the API keeps
+nothing locally. To answer without visitors' keys, set `ANTHROPIC_API_KEY` too.
+
+## Full route: Cloud Run, Qdrant Cloud, R2, Inngest
+
 The finished setup:
 
 ```

@@ -5,6 +5,7 @@ question -> add chat context -> retrieve -> passages good?
     weak       -> rewrite the search once -> retrieve again
     still weak -> "I don't know"
 """
+import re
 import time
 from collections.abc import Iterator
 from functools import lru_cache
@@ -15,7 +16,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app import config
 from app.citations import IDK, CitationStreamer, clean_answer
-from app.llm import UsageTracker, get_llm, text_of
+from app.llm import UsageTracker, get_llm, model_for, text_of
 from app.retrieval import retrieve
 
 
@@ -37,9 +38,15 @@ class State(TypedDict, total=False):
     trace: list[str]
 
 
+# A visitor's own key rides in the run config. The "__" prefix keeps LangChain from copying it into
+# run metadata, so it can never reach a tracer or a log.
+KEY_FIELD = "__llm_api_key"
+
+
 def _ask(system: str, user: str, cfg: RunnableConfig | None) -> str:
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    return text_of(get_llm().invoke(msgs, config=cfg))
+    api_key = ((cfg or {}).get("configurable") or {}).get(KEY_FIELD)
+    return text_of(get_llm(api_key).invoke(msgs, config=cfg))
 
 
 def _passages_block(passages: list[dict]) -> str:
@@ -183,23 +190,31 @@ def _result(out: dict, tracker: UsageTracker, t0: float, debug: bool = False) ->
     return res
 
 
+def _run_config(tracker: UsageTracker, api_key: str | None) -> RunnableConfig:
+    cfg: RunnableConfig = {"callbacks": [tracker]}
+    if api_key:
+        cfg["configurable"] = {KEY_FIELD: api_key}
+    return cfg
+
+
 def ask(question: str, user_id: str, history: list[dict] | None = None, doc_ids: list[str] | None = None,
-        options: dict | None = None, debug: bool = False) -> dict:
-    t0, tracker = time.perf_counter(), UsageTracker()
+        options: dict | None = None, debug: bool = False, api_key: str | None = None) -> dict:
+    t0, tracker = time.perf_counter(), UsageTracker(model_for(api_key))
     out = build_graph().invoke(_inputs(question, history, user_id, doc_ids, options),
-                               config={"callbacks": [tracker]})
+                               config=_run_config(tracker, api_key))
     return _result(out, tracker, t0, debug)
 
 
 def ask_stream(question: str, user_id: str, history: list[dict] | None = None,
-               doc_ids: list[str] | None = None, options: dict | None = None) -> Iterator[dict]:
+               doc_ids: list[str] | None = None, options: dict | None = None,
+               api_key: str | None = None) -> Iterator[dict]:
     """Yields {"type": "status"}, {"type": "text"} events, then one {"type": "done"} with the result."""
-    t0, tracker = time.perf_counter(), UsageTracker()
+    t0, tracker = time.perf_counter(), UsageTracker(model_for(api_key))
     state: dict = {}
     streamer: CitationStreamer | None = None
     for mode, payload in build_graph().stream(
         _inputs(question, history, user_id, doc_ids, options),
-        config={"callbacks": [tracker]}, stream_mode=["updates", "messages"],
+        config=_run_config(tracker, api_key), stream_mode=["updates", "messages"],
     ):
         if mode == "messages":
             chunk, meta = payload
@@ -228,3 +243,55 @@ def ask_stream(question: str, user_id: str, history: list[dict] | None = None,
     else:  # refused without calling the answer node
         yield {"type": "text", "delta": state.get("answer", IDK)}
     yield {"type": "done", "result": _result(state, tracker, t0)}
+
+
+# Search-only mode: no model key anywhere, so show the best passages instead of a written answer.
+SEARCH_ONLY_NOTE = (
+    "**Search only.** No AI key is set, so here are the closest passages from your PDFs instead "
+    "of a written answer. Add your own Anthropic API key (sidebar → *API key*) to get answers."
+)
+
+
+def _excerpt(text: str, limit: int = 320) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def search_only(question: str, user_id: str, doc_ids: list[str] | None = None) -> dict:
+    t0 = time.perf_counter()
+    # Chunks, not whole parent pages: a short excerpt should be the part that matched.
+    res = retrieve(question, user_id, doc_ids, parent_pages=False)
+    top, seen = [], set()
+    for c in res["passages"]:
+        if (c["doc_id"], c["page"]) not in seen:
+            seen.add((c["doc_id"], c["page"]))
+            top.append(c)
+        if len(top) == 3:
+            break
+    citations = [
+        {"id": n, "doc_id": c["doc_id"], "filename": c["filename"], "page": c["page"],
+         "source": c.get("source", "text"), "snippet": c["text"][:300]}
+        for n, c in enumerate(top, 1)
+    ]
+    if top:
+        lines = [f'{n}. **{c["filename"]}, page {c["page"]}** [{n}]: “{_excerpt(c["text"])}”'
+                 for n, c in enumerate(top, 1)]
+        text = SEARCH_ONLY_NOTE + "\n\n" + "\n".join(lines)
+    else:
+        text = SEARCH_ONLY_NOTE + "\n\nNothing in your PDFs matched this question."
+    pages = ", ".join(f'{c["filename"]} p.{c["page"]}' for c in top)
+    return {
+        "answer": text, "citations": citations, "refused": not top, "standalone_question": question,
+        "rewrites": 0, "retrieved": res["hits"],
+        "trace": [f"Searched for “{question}”: {pages or 'nothing found'}"],
+        "usage": {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0},
+        "seconds": round(time.perf_counter() - t0, 2), "mode": "search",
+    }
+
+
+def search_only_stream(question: str, user_id: str, doc_ids: list[str] | None = None) -> Iterator[dict]:
+    result = search_only(question, user_id, doc_ids)
+    for line in result["trace"]:
+        yield {"type": "status", "node": "retrieve", "text": line}
+    yield {"type": "text", "delta": result["answer"]}
+    yield {"type": "done", "result": result}

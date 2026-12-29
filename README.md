@@ -55,7 +55,8 @@ Browser ─► Next.js on Vercel (auth, chat history, streaming UI)
 - **Stateless API:** metadata in Postgres, files in S3-compatible storage (R2), vectors in Qdrant server, so a restart loses nothing.
 - **Durable ingestion** with per-step retries (Inngest). Steps pass small JSON; page text, chunks and vectors go through object storage.
 - **Idempotent indexing:** chunk ids are derived from the document, page and chunk number, so re-uploading changes nothing.
-- **Limits:** auth (guest or registered), per-user daily question cap, PDF size, page and count limits, per-hour message cap, optional per-IP rate limit.
+- **Bring your own key:** the public demo runs with no server API key. Without a key you get search-only answers (the best matching passages, with page citations); paste your own Anthropic key and it answers with Claude, and shows the questions, tokens and cost spent on your key today and in total. The key stays in the browser and is used for one request at a time: never stored or logged (a test checks it never reaches the database).
+- **Rate limits:** sliding windows per user and per client IP (8 questions a minute per user, 20 per IP, 10 uploads an hour), with `429` and `Retry-After`. The IP limit stops one visitor from creating many guest accounts to get around the per-user limit. Plus daily caps (30–50 questions on the server's key, 300 on your own), PDF size, page and count limits.
 - **Observability:** structured JSON logs, per-query token usage and cost, and a `/v1/stats` endpoint with p50/p95 latency, cost per query and refusal rate.
 - **CI:** backend tests (offline, with a stubbed model), frontend lint, types and build, a Docker build, and a manually started evaluation workflow.
 
@@ -120,6 +121,10 @@ and $0.50 per million output tokens (Haiku 4.5 is $1 / $5). Each question makes 
 and cost of every question. Per-user caps (50 questions a day, 5 PDFs, 10 MB and 50 pages each)
 bound what a public demo can spend. Set `CHAT_MODEL=fake` to run everything without a key.
 
+With no `ANTHROPIC_API_KEY` on the server, the demo costs nothing to run: questions get
+search-only answers unless the visitor adds their own key (sidebar → *API key*), which pays for
+their own answers.
+
 ## Run it locally
 
 Needs Python 3.12, Node 22 with pnpm, and Docker (for Postgres). Tesseract is optional (for scanned pages).
@@ -149,14 +154,15 @@ Or run the backend services with `docker compose up --build` (Postgres, Qdrant, 
 
 Tests: `cd backend && pytest` (offline). Frontend checks: `pnpm check && pnpm typecheck`.
 
-Deploying: see [DEPLOY.md](DEPLOY.md) (Vercel + a Cloudflare subdomain, Cloud Run, Neon, Qdrant Cloud, R2, Inngest Cloud).
+Deploying: see [DEPLOY.md](DEPLOY.md). The free route is Vercel + Neon + a Hugging Face Space with no API key; the full setup adds Cloud Run, Qdrant Cloud, R2 and Inngest Cloud.
 
 ## Project layout
 
 ```
 backend/
   app/
-    api.py         FastAPI routes: documents, chat (JSON and SSE stream), stats; auth and quotas
+    api.py         FastAPI routes: documents, chat (JSON and SSE stream), usage, stats; auth and quotas
+    ratelimit.py   sliding-window limits per user and per IP
     graph.py       LangGraph nodes and edges; streaming
     retrieval.py   hybrid search, RRF, reranking, parent pages
     citations.py   citation checks for full answers and token streams
@@ -166,15 +172,17 @@ backend/
     store.py       Qdrant and per-user BM25
     db.py          Postgres/SQLite: documents, query log, stats
     storage.py     local disk or S3/R2
-    llm.py         model factory, token and cost tracking
+    llm.py         model factory (server key or the visitor's own), token and cost tracking
   eval/            questions.csv, run_eval.py (Hit@5, MRR, faithfulness, p95, cost)
   tests/           API, isolation, citation and streaming tests
+  scripts/       seed_samples.py, deploy_hf_space.py (free deploy to Hugging Face Spaces)
   Dockerfile
 frontend/          Vercel chatbot template (Next.js, AI SDK, AI Elements, Auth.js, Drizzle)
   app/(chat)/api/chat/route.ts        streams the API's events as AI SDK UI messages
   app/(chat)/api/rag/...              upload, list, delete and page-image proxies
   components/chat/rag-citations.tsx   cited pages with hover preview and page viewer
   components/chat/rag-documents.tsx   document chips with processing status
+  components/chat/api-key-dialog.tsx  your own API key and what it has spent
 docker-compose.yml · DEPLOY.md · .github/workflows/
 ```
 

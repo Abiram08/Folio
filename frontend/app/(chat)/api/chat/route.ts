@@ -19,7 +19,7 @@ import {
   saveMessages,
 } from "@/lib/db/queries";
 import { ChatbotError } from "@/lib/errors";
-import { ragFetch, readRagStream } from "@/lib/rag";
+import { ragFetch, readRagStream, visitorHeaders } from "@/lib/rag";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import type { ChatMessage } from "@/lib/types";
 import {
@@ -146,7 +146,10 @@ export async function POST(request: Request) {
 
         const res = await ragFetch("/v1/chat/stream", userId, {
           body: JSON.stringify({ history: toHistory(previous), question }),
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...visitorHeaders(request, { withKey: true }),
+          },
           method: "POST",
         });
 
@@ -206,9 +209,13 @@ export async function POST(request: Request) {
             writer.write({
               data: {
                 costUsd: ev.result.usage.cost_usd,
+                keySource: ev.result.key_source,
                 refused: ev.result.refused,
                 rewrites: ev.result.rewrites,
+                searchOnly: ev.result.mode === "search",
                 seconds: ev.result.seconds,
+                tokens:
+                  ev.result.usage.input_tokens + ev.result.usage.output_tokens,
               },
               type: "data-rag-meta",
             });

@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 
 from sqlalchemy import (
-    JSON, Boolean, Column, Float, Integer, MetaData, String, Table, Text, create_engine, func, select,
+    JSON, Boolean, Column, Float, Integer, MetaData, String, Table, Text, create_engine, func, inspect,
+    select, text,
 )
 
 from app import config
@@ -45,6 +46,7 @@ query_log = Table(
     Column("output_tokens", Integer),
     Column("cost_usd", Float),
     Column("trace", JSON),
+    Column("key_source", String(8)),  # own (visitor's key) | server | none (search only)
 )
 
 _DOC_FIELDS = {c.name for c in documents.columns}
@@ -60,7 +62,16 @@ def engine():
     kwargs = {"pool_pre_ping": True} if url.startswith("postgresql") else {}
     eng = create_engine(url, **kwargs)
     metadata.create_all(eng)
+    _add_missing_columns(eng)
     return eng
+
+
+def _add_missing_columns(eng) -> None:
+    """create_all makes new tables but never alters old ones: add columns added since."""
+    have = {c["name"] for c in inspect(eng).get_columns("rag_query_log")}
+    if "key_source" not in have:
+        with eng.begin() as c:
+            c.execute(text("ALTER TABLE rag_query_log ADD COLUMN key_source VARCHAR(8)"))
 
 
 def _row(r) -> dict | None:
@@ -131,7 +142,7 @@ def questions_today(user_id: str) -> int:
                          .where(query_log.c.user_id == user_id, query_log.c.day == today())).scalar() or 0
 
 
-def log_query(user_id: str, question: str, result: dict) -> None:
+def log_query(user_id: str, question: str, result: dict, key_source: str = "server") -> None:
     usage = result.get("usage", {})
     with engine().begin() as c:
         c.execute(query_log.insert().values(
@@ -139,8 +150,24 @@ def log_query(user_id: str, question: str, result: dict) -> None:
             answer=result.get("answer", "")[:8000], refused=bool(result.get("refused")),
             rewrites=result.get("rewrites", 0), latency_ms=int(result.get("seconds", 0) * 1000),
             input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0),
-            cost_usd=usage.get("cost_usd", 0.0), trace=result.get("trace", []),
+            cost_usd=usage.get("cost_usd", 0.0), trace=result.get("trace", []), key_source=key_source,
         ))
+
+
+def usage(user_id: str, key_source: str = "own") -> dict:
+    """Questions, tokens and cost on this account's own key: today (UTC) and all time."""
+    cols = (func.count(), func.coalesce(func.sum(query_log.c.input_tokens), 0),
+            func.coalesce(func.sum(query_log.c.output_tokens), 0),
+            func.coalesce(func.sum(query_log.c.cost_usd), 0.0))
+    base = select(*cols).where(query_log.c.user_id == user_id, query_log.c.key_source == key_source)
+
+    def pack(row) -> dict:
+        return {"questions": int(row[0]), "input_tokens": int(row[1]), "output_tokens": int(row[2]),
+                "cost_usd": round(float(row[3]), 6)}
+
+    with engine().connect() as c:
+        return {"today": pack(c.execute(base.where(query_log.c.day == today())).first()),
+                "total": pack(c.execute(base).first())}
 
 
 def _pct(values: list[float], p: float) -> float:

@@ -45,9 +45,13 @@ export type RagCitation = {
 
 export type RagMeta = {
   costUsd: number;
+  /** Who paid for the model calls: the visitor's own key, the server's, or none (search only). */
+  keySource?: "own" | "server" | "none";
   refused: boolean;
   rewrites: number;
+  searchOnly?: boolean;
   seconds: number;
+  tokens?: number;
 };
 
 export type CustomUIDataTypes = {

@@ -1,5 +1,5 @@
 import { auth } from "@/app/(auth)/auth";
-import { ragFetch, relay } from "@/lib/rag";
+import { ragFetch, relay, visitorHeaders } from "@/lib/rag";
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
@@ -33,6 +33,7 @@ export async function POST(request: Request) {
   return relay(
     await ragFetch("/v1/documents", session.user.id, {
       body: upstream,
+      headers: visitorHeaders(request),
       method: "POST",
     })
   );

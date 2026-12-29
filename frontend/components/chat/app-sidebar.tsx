@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { useSWRConfig } from "swr";
 import { unstable_serialize } from "swr/infinite";
+import { ApiKeyButton } from "@/components/chat/api-key-dialog";
 import {
   getChatHistoryPaginationKey,
   SidebarHistory,
@@ -145,7 +146,16 @@ export function AppSidebar({ user }: { user: User | undefined }) {
           <SidebarHistory user={user} />
         </SidebarContent>
         <SidebarFooter className="border-t border-sidebar-border pt-2 pb-3">
-          {user ? <SidebarUserNav user={user} /> : null}
+          {user ? (
+            <>
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <ApiKeyButton />
+                </SidebarMenuItem>
+              </SidebarMenu>
+              <SidebarUserNav user={user} />
+            </>
+          ) : null}
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>

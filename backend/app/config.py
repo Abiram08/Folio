@@ -45,6 +45,8 @@ EMBED_DIM = 384
 RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 CHAT_MODEL = os.getenv("CHAT_MODEL", "anthropic:claude-haiku-5-5")
 VISION_MODEL = os.getenv("VISION_MODEL", CHAT_MODEL)
+# Model used when a visitor brings their own Anthropic key (it bills their account, not ours).
+BYOK_MODEL = os.getenv("BYOK_MODEL", "anthropic:claude-haiku-5-5")
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "8000"))
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "60"))
 
@@ -85,6 +87,17 @@ MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))
 MAX_PAGES_PER_PDF = int(os.getenv("MAX_PAGES_PER_PDF", "50"))
 MAX_DOCS_PER_USER = int(os.getenv("MAX_DOCS_PER_USER", "5"))
 MAX_QUESTIONS_PER_DAY = int(os.getenv("MAX_QUESTIONS_PER_DAY", "50"))
+MAX_QUESTIONS_PER_DAY_OWN_KEY = int(os.getenv("MAX_QUESTIONS_PER_DAY_OWN_KEY", "300"))
+
+# Short-window rate limits (requests per window, per signed-in user and per client IP)
+RATE_CHAT_PER_MIN_USER = int(os.getenv("RATE_CHAT_PER_MIN_USER", "8"))
+RATE_CHAT_PER_MIN_IP = int(os.getenv("RATE_CHAT_PER_MIN_IP", "20"))
+RATE_UPLOADS_PER_HOUR_USER = int(os.getenv("RATE_UPLOADS_PER_HOUR_USER", "10"))
+RATE_UPLOADS_PER_HOUR_IP = int(os.getenv("RATE_UPLOADS_PER_HOUR_IP", "20"))
+RATE_PAGES_PER_MIN_USER = int(os.getenv("RATE_PAGES_PER_MIN_USER", "120"))
+
+# Upload eval/sample.pdf as a public document at startup if none exists (hosts with no persistent disk)
+SEED_SAMPLE = _bool("SEED_SAMPLE", False)
 MAX_OCR_PAGES = int(os.getenv("MAX_OCR_PAGES", "20"))
 
 # Inngest
